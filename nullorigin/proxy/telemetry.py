@@ -21,6 +21,7 @@ class SanitizationStats:
     homoglyphs_folded: int = 0
     paraphrased_blocks: int = 0
     paraphrase_failures: int = 0
+    code_segments_protected: int = 0
 
     def merge(self, other: "SanitizationStats") -> None:
         self.text_blocks += other.text_blocks
@@ -28,6 +29,7 @@ class SanitizationStats:
         self.homoglyphs_folded += other.homoglyphs_folded
         self.paraphrased_blocks += other.paraphrased_blocks
         self.paraphrase_failures += other.paraphrase_failures
+        self.code_segments_protected += other.code_segments_protected
 
 
 @dataclass
@@ -108,6 +110,7 @@ class Telemetry:
                     "homoglyphs_folded": self._text.homoglyphs_folded,
                     "blocks_paraphrased": self._text.paraphrased_blocks,
                     "paraphrase_failures": self._text.paraphrase_failures,
+                    "code_segments_protected": self._text.code_segments_protected,
                 },
                 "media": {"payloads_sanitized": self._media_payloads},
                 "streaming": {"sse_events_processed": self._sse_events},

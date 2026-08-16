@@ -7,6 +7,44 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.1.0] — 2026-08-16
+
+### Fixed
+- **The proxy paraphrased code.** Assistant replies mix prose and code in one
+  string, and the whole string was handed to the rewriting model — so fenced
+  code blocks and inline spans were rewritten along with the prose. The result
+  no longer runs, and because the z-score drops either way, nothing downstream
+  caught it. Reported by a reader; the code engine added in 1.0.0 only ever
+  protected files passed to the CLI, never responses passing through the proxy.
+- **NFKC reached code in the streaming path.** Per-delta unicode cleaning ran
+  regardless of fence state, so string literal values inside a streamed code
+  block were normalized: `"Ｈｅｌｌｏ"` became `"Hello"`.
+- **A delta straddling a fence boundary was mis-attributed.** Fence state was
+  evaluated once per delta, so a delta ending with the closing ``` looked like
+  prose in its entirety. Attribution is now per line.
+- **Rewriting collapsed the blank line before a fence.** Models strip
+  surrounding whitespace, turning "prose\n\n```python" into "prose```python",
+  which stops the block rendering as code. Leading and trailing whitespace of
+  each prose span is now preserved across the rewrite.
+
+### Added
+- `nullorigin/engines/text/markdown_segmenter.py`: a CommonMark-compatible
+  splitter (backtick and tilde fences, 3+ markers, up to 3 spaces of
+  indentation, info strings, matched backtick runs for inline spans) whose
+  segmentation is lossless — rejoining reproduces the input byte-for-byte.
+  Unclosed fences fail safe by protecting the remainder.
+- `FenceTracker` for incremental fence state across streaming deltas, including
+  `split()` for per-line attribution within one delta.
+- `text.protect_code_blocks` and `text.protect_inline_code` settings, both on by
+  default, with `NULLORIGIN_PROTECT_CODE_BLOCKS` / `NULLORIGIN_PROTECT_INLINE_CODE`
+  environment overrides.
+- `code_segments_protected` telemetry counter.
+
+### Changed
+- 43 tests added; suite is now 345.
+
+---
+
 ## [1.0.0] — 2026-08-15
 
 First public release.
@@ -114,4 +152,5 @@ First public release.
   smoke test.
 - 302 tests.
 
+[1.1.0]: https://github.com/rakib-nyc/nullorigin/releases/tag/v1.1.0
 [1.0.0]: https://github.com/rakib-nyc/nullorigin/releases/tag/v1.0.0

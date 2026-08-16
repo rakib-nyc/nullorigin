@@ -11,6 +11,16 @@ from .kgw_detector import (
     KGWWatermarkEmbedder,
     tokenize,
 )
+from .markdown_segmenter import (
+    FENCED_CODE,
+    INLINE_CODE,
+    PROSE,
+    FenceTracker,
+    Segment,
+    has_protected_content,
+    open_fence_marker,
+    segment_markdown,
+)
 from .paraphraser import (
     LexicalBackend,
     LlamaCppBackend,
@@ -28,7 +38,15 @@ from .unicode_cleaner import (
 )
 
 __all__ = [
+    "FENCED_CODE",
+    "INLINE_CODE",
+    "PROSE",
     "CleanReport",
+    "FenceTracker",
+    "Segment",
+    "has_protected_content",
+    "open_fence_marker",
+    "segment_markdown",
     "DetectionResult",
     "KGWStatisticalDetector",
     "KGWWatermarkEmbedder",

@@ -34,6 +34,15 @@ text:
   # Deltas buffered before a streaming span is handed to the rewriter.
   stream_window_tokens: 40
 
+  # Keep fenced code blocks out of the rewriter. Paraphrasing code produces
+  # code that does not run, and the z-score drops either way, so nothing
+  # downstream would notice. Code inside a response still has invisible and
+  # bidi characters stripped; it is never NFKC-normalized (that rewrites
+  # string literal values) and never sent to the model.
+  protect_code_blocks: true
+  # Also shield inline `code` spans, which usually hold identifiers or commands.
+  protect_inline_code: true
+
   paraphraser:
     # none | ollama | openai_compatible | llama_cpp | lexical
     #

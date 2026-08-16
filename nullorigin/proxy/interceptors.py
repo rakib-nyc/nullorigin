@@ -15,6 +15,11 @@ from collections.abc import AsyncGenerator
 from typing import Any
 
 from nullorigin.config import Settings
+from nullorigin.engines.code import purge_code
+from nullorigin.engines.text.markdown_segmenter import (
+    FenceTracker,
+    segment_markdown,
+)
 from nullorigin.engines.text.paraphraser import StatisticalTextNeutralizer
 from nullorigin.engines.text.unicode_cleaner import clean_unicode_artifacts
 from nullorigin.proxy.telemetry import SanitizationStats, Telemetry
@@ -30,28 +35,73 @@ _MAX_SSE_BUFFER = 1024 * 1024
 # Non-streaming JSON payloads
 # ---------------------------------------------------------------------------
 
-async def _sanitize_text(
+def _clean_protected(text: str, settings: Settings, stats: SanitizationStats) -> str:
+    """Sanitize a code segment without normalizing or rewriting it.
+
+    Invisible and bidi characters are removed because they are dangerous in
+    code. NFKC is not applied — it rewrites string literal values — and
+    confusables are reported rather than folded, because folding merges
+    identifiers the compiler treats as distinct.
+    """
+    if not settings.text.clean_unicode:
+        return text
+    cleaned, report = purge_code(text, fold_homoglyphs=False)
+    stats.invisible_chars_removed += report.invisible_characters + report.bidi_controls
+    stats.code_segments_protected += 1
+    return cleaned
+
+
+async def _sanitize_prose(
     text: str, settings: Settings, neutralizer: StatisticalTextNeutralizer, stats: SanitizationStats
 ) -> str:
-    """Apply unicode purge then optional semantic restructuring to one block."""
-    if not isinstance(text, str) or not text:
-        return text
-
-    stats.text_blocks += 1
+    """Unicode-clean and optionally rewrite one run of prose."""
     if settings.text.clean_unicode:
         text, report = clean_unicode_artifacts(text, fold_homoglyphs=settings.text.fold_homoglyphs)
         stats.invisible_chars_removed += report.invisible_removed
         stats.homoglyphs_folded += report.homoglyphs_folded
 
-    if neutralizer.enabled:
-        result = await neutralizer.neutralize(text)
+    if neutralizer.enabled and text.strip():
+        # Preserve the surrounding whitespace. Models strip it, and losing the
+        # blank line before a fence collapses "prose\n\n```python" onto one
+        # line, which stops it rendering as a code block at all.
+        core = text.strip()
+        lead = text[: len(text) - len(text.lstrip())]
+        trail = text[len(text.rstrip()):]
+        result = await neutralizer.neutralize(core)
         if result.ok:
             stats.paraphrased_blocks += 1
-            text = result.text
+            text = lead + result.text.strip() + trail
         else:
             stats.paraphrase_failures += 1
 
     return text
+
+
+async def _sanitize_text(
+    text: str, settings: Settings, neutralizer: StatisticalTextNeutralizer, stats: SanitizationStats
+) -> str:
+    """Sanitize one assistant message, keeping code out of the rewriter.
+
+    Assistant replies mix prose and code. Handing the whole string to a
+    rewriting model rewrites the code too, producing something that no longer
+    runs — and the z-score still drops, so nothing downstream notices. Prose
+    and code are therefore separated and treated differently.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+
+    stats.text_blocks += 1
+
+    if not settings.text.protect_code_blocks:
+        return await _sanitize_prose(text, settings, neutralizer, stats)
+
+    parts = []
+    for segment in segment_markdown(text, protect_inline=settings.text.protect_inline_code):
+        if segment.is_protected:
+            parts.append(_clean_protected(segment.text, settings, stats))
+        else:
+            parts.append(await _sanitize_prose(segment.text, settings, neutralizer, stats))
+    return "".join(parts)
 
 
 async def sanitize_json_response(
@@ -213,10 +263,17 @@ class SlidingWindowRewriter:
 
     _BOUNDARIES = (". ", "! ", "? ", ".\n", "!\n", "?\n", "\n\n")
 
-    def __init__(self, neutralizer: StatisticalTextNeutralizer, window_tokens: int = 40):
+    def __init__(
+        self,
+        neutralizer: StatisticalTextNeutralizer,
+        window_tokens: int = 40,
+        protect_code: bool = True,
+    ):
         self.neutralizer = neutralizer
         self.window_tokens = window_tokens
+        self.protect_code = protect_code
         self._buffer = ""
+        self._fence = FenceTracker()
 
     def _split_at_boundary(self) -> tuple[str, str] | None:
         best = -1
@@ -231,6 +288,10 @@ class SlidingWindowRewriter:
     async def feed(self, text: str, stats: SanitizationStats) -> str | None:
         """Add a delta; return rewritten text when a span is ready, else None."""
         self._buffer += text
+        # Never emit a span while a fence is open: the closing ``` has not
+        # arrived, so the code block is incomplete and must not be split.
+        if self.protect_code and self._fence.feed(text):
+            return None
         if len(self._buffer.split()) < self.window_tokens:
             return None
         split = self._split_at_boundary()
@@ -247,10 +308,30 @@ class SlidingWindowRewriter:
         return await self._rewrite(span, stats)
 
     async def _rewrite(self, span: str, stats: SanitizationStats) -> str:
-        result = await self.neutralizer.neutralize(span)
+        # A span can still contain inline code even when no fence is open, so
+        # segment it once more before handing anything to the model.
+        if self.protect_code:
+            parts = []
+            for segment in segment_markdown(span, protect_inline=True):
+                if segment.is_protected:
+                    parts.append(segment.text)
+                else:
+                    parts.append(await self._rewrite_prose(segment.text, stats))
+            return "".join(parts)
+        return await self._rewrite_prose(span, stats)
+
+    async def _rewrite_prose(self, span: str, stats: SanitizationStats) -> str:
+        if not span.strip():
+            return span
+        # Same whitespace preservation as the buffered path: the boundary
+        # newlines around a fence are structural, not decoration.
+        core = span.strip()
+        lead = span[: len(span) - len(span.lstrip())]
+        trail = span[len(span.rstrip()):]
+        result = await self.neutralizer.neutralize(core)
         if result.ok:
             stats.paraphrased_blocks += 1
-            return result.text
+            return lead + result.text.strip() + trail
         stats.paraphrase_failures += 1
         return span
 
@@ -272,10 +353,17 @@ async def stream_interceptor(
     buffer = ""
     tail = b""
     rewriter = (
-        SlidingWindowRewriter(neutralizer, settings.text.stream_window_tokens)
+        SlidingWindowRewriter(
+            neutralizer,
+            settings.text.stream_window_tokens,
+            protect_code=settings.text.protect_code_blocks,
+        )
         if neutralizer.enabled
         else None
     )
+    # Tracks fence state for the per-delta cleaner, which must not apply NFKC
+    # to code: normalizing rewrites string literal values.
+    delta_fence = FenceTracker()
     events = 0
 
     def render(frame: SSEFrame, data: dict[str, Any]) -> bytes:
@@ -342,11 +430,27 @@ async def stream_interceptor(
 
             container, key, text = extracted
             if settings.text.clean_unicode and text:
-                text, report = clean_unicode_artifacts(
-                    text, fold_homoglyphs=settings.text.fold_homoglyphs
-                )
-                stats.invisible_chars_removed += report.invisible_removed
-                stats.homoglyphs_folded += report.homoglyphs_folded
+                if settings.text.protect_code_blocks:
+                    # A delta can straddle a fence boundary, so clean each run
+                    # of the delta according to where that run actually sits.
+                    pieces = []
+                    for inside, chunk in delta_fence.split(text):
+                        if inside:
+                            pieces.append(_clean_protected(chunk, settings, stats))
+                        else:
+                            cleaned, report = clean_unicode_artifacts(
+                                chunk, fold_homoglyphs=settings.text.fold_homoglyphs
+                            )
+                            stats.invisible_chars_removed += report.invisible_removed
+                            stats.homoglyphs_folded += report.homoglyphs_folded
+                            pieces.append(cleaned)
+                    text = "".join(pieces)
+                else:
+                    text, report = clean_unicode_artifacts(
+                        text, fold_homoglyphs=settings.text.fold_homoglyphs
+                    )
+                    stats.invisible_chars_removed += report.invisible_removed
+                    stats.homoglyphs_folded += report.homoglyphs_folded
             stats.text_blocks += 1
 
             if rewriter is None:

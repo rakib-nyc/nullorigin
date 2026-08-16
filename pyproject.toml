@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nullorigin"
-version = "1.0.0"
+version = "1.1.0"
 description = "Universal AI Provenance & Watermark Sanitization Middleware"
 authors = [{ name = "Muhammad Rakibul Islam", email = "imrakibul@gmail.com" }]
 maintainers = [{ name = "Muhammad Rakibul Islam", email = "imrakibul@gmail.com" }]

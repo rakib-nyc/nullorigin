@@ -87,6 +87,13 @@ class TextSettings(BaseModel):
     fold_homoglyphs: bool = True
     # Deltas buffered before a streaming span is rewritten.
     stream_window_tokens: int = 40
+    # Keep fenced code blocks out of the rewriter. Paraphrasing code produces
+    # code that does not run, and the z-score drops either way, so nothing
+    # downstream would catch it.
+    protect_code_blocks: bool = True
+    # Also shield inline `code` spans, which usually hold identifiers or
+    # commands that must survive verbatim.
+    protect_inline_code: bool = True
     paraphraser: ParaphraserSettings = Field(default_factory=ParaphraserSettings)
     kgw: KGWDetectorSettings = Field(default_factory=KGWDetectorSettings)
 
@@ -141,6 +148,8 @@ _ENV_OVERRIDES = {
     "NULLORIGIN_PARAPHRASER_TEMPERATURE": "text.paraphraser.temperature",
     "NULLORIGIN_CLEAN_UNICODE": "text.clean_unicode",
     "NULLORIGIN_FOLD_HOMOGLYPHS": "text.fold_homoglyphs",
+    "NULLORIGIN_PROTECT_CODE_BLOCKS": "text.protect_code_blocks",
+    "NULLORIGIN_PROTECT_INLINE_CODE": "text.protect_inline_code",
     "NULLORIGIN_PURGE_METADATA": "media.purge_metadata",
     "NULLORIGIN_DISRUPT_STEGO": "media.disrupt_stego",
     "NULLORIGIN_DISRUPT_AUDIO": "audio.disrupt_watermarks",

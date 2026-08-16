@@ -6,7 +6,7 @@
 [![CI](https://github.com/rakib-nyc/nullorigin/actions/workflows/ci.yml/badge.svg)](https://github.com/rakib-nyc/nullorigin/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-301%20passing-brightgreen.svg)](#-testing)
+[![Tests](https://img.shields.io/badge/tests-345%20passing-brightgreen.svg)](#-testing)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
 ---
@@ -396,7 +396,28 @@ re-saving as OOXML. A refused file never produces output.
 Verified against a 69-file corpus spanning every format above: **59 processed correctly,
 10 refused cleanly, zero crashes, zero corrupted outputs.**
 
-### Source code: a security scan, not a watermark removal
+### Code is kept out of the rewriter
+
+Assistant replies mix prose and code in one string. Handing the whole thing to a
+paraphrasing model rewrites the code along with the prose — and the z-score drops
+either way, so nothing downstream notices.
+
+Responses are therefore segmented before anything is rewritten:
+
+| Segment | Treatment |
+| --- | --- |
+| Prose | Unicode-cleaned, then rewritten |
+| Fenced blocks (``` and ~~~) | Invisible and bidi characters stripped. **No NFKC, never rewritten.** |
+| Inline `` `code` `` spans | Same |
+
+This holds on the streaming path too, where a fence opens in one delta and closes
+several deltas later. A delta that straddles the boundary is split per line, so the
+closing ``` and the prose after it are treated differently. An unclosed fence fails
+safe: the remainder is protected rather than rewritten.
+
+Disable with `text.protect_code_blocks: false` if you want the old behaviour.
+
+### Source code files: a security scan, not a watermark removal
 
 **There is no watermark in AI-generated source code.** No provider watermarks code
 output, and no public detector exists. Anyone claiming to strip one is selling you
@@ -734,7 +755,7 @@ nullorigin/
 pytest -q
 ```
 
-145 tests. The suite covers the SSE frame parser against adversarial chunk boundaries, proxy
+345 tests. The suite covers the SSE frame parser against adversarial chunk boundaries, proxy
 streaming lifecycle, every PIL image mode, SSIM against both a closed-form value and a
 brute-force reference implementation, and dataset watermark detectability.
 
@@ -756,7 +777,7 @@ If this work supports a publication, please cite it as:
   title   = {{NullOrigin}: Universal AI Provenance and Watermark
              Sanitization Middleware},
   year    = {2026},
-  version = {1.0.0},
+  version = {1.1.0},
   url     = {https://github.com/rakib-nyc/nullorigin},
   note    = {Research artifact for watermarking robustness evaluation}
 }
