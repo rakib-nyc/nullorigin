@@ -1,0 +1,96 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nullorigin"
+version = "1.0.0"
+description = "Universal AI Provenance & Watermark Sanitization Middleware"
+authors = [{ name = "Muhammad Rakibul Islam", email = "imrakibul@gmail.com" }]
+maintainers = [{ name = "Muhammad Rakibul Islam", email = "imrakibul@gmail.com" }]
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+keywords = [
+    "watermarking",
+    "provenance",
+    "c2pa",
+    "synthid",
+    "steganography",
+    "llm",
+    "proxy",
+    "research",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Security",
+    "Topic :: Multimedia :: Graphics",
+]
+dependencies = [
+    "fastapi>=0.110.0",
+    "uvicorn[standard]>=0.28.0",
+    "httpx>=0.27.0",
+    "pydantic>=2.6.0",
+    "pillow>=10.2.0",
+    "numpy>=1.26.0",
+    "PyWavelets>=1.5.0",
+    "scipy>=1.12.0",
+    "click>=8.1.0",
+    "pyyaml>=6.0.1",
+    "pypdf>=4.0.0",
+]
+
+[project.optional-dependencies]
+# Reference-grade evaluation metrics (true GPT-2 perplexity, BERTScore-class
+# semantic similarity). Without these the benchmark uses labelled approximations.
+metrics = [
+    "torch>=2.2.0",
+    "transformers>=4.38.0",
+    "sentence-transformers>=2.5.0",
+]
+# In-process GGUF inference as an alternative to an Ollama daemon.
+llama = ["llama-cpp-python>=0.2.55"]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.23.0",
+    "anyio>=4.2.0",
+    "ruff>=0.3.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/rakib-nyc/nullorigin"
+Repository = "https://github.com/rakib-nyc/nullorigin"
+Issues = "https://github.com/rakib-nyc/nullorigin/issues"
+
+[project.scripts]
+nullorigin = "nullorigin.cli:main"
+
+[tool.setuptools.packages.find]
+# Explicit discovery: a flat layout with sibling `datasets/`, `tests/`, and
+# `benchmarks/` directories makes setuptools' auto-discovery refuse to build.
+include = ["nullorigin*"]
+namespaces = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+filterwarnings = [
+    "ignore::DeprecationWarning:starlette.*",
+    "ignore::UserWarning",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501", "B008"]

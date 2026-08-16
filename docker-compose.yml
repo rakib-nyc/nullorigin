@@ -1,0 +1,50 @@
+# NullOrigin — local orchestration with an Ollama sidecar.
+# Author: Muhammad Rakibul Islam <imrakibul@gmail.com>
+# License: Apache-2.0
+#
+#   docker compose up -d
+#   docker compose exec ollama ollama pull llama3.2:3b
+#   curl http://localhost:8080/health
+
+services:
+  nullorigin:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: nullorigin:1.0.0
+    container_name: nullorigin-proxy
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      # Read-only: the proxy never writes its configuration.
+      - ./nullorigin.yaml:/app/nullorigin.yaml:ro
+    environment:
+      NULLORIGIN_CONFIG: /app/nullorigin.yaml
+      # The YAML default points at localhost, which inside a container refers to
+      # the container itself. Compose networking resolves the sibling service.
+      NULLORIGIN_OLLAMA_ENDPOINT: http://ollama:11434
+      NULLORIGIN_PARAPHRASER_MODEL: llama3.2:3b
+    depends_on:
+      ollama:
+        condition: service_started
+    networks:
+      - nullorigin
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: nullorigin-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - nullorigin
+
+volumes:
+  ollama_data:
+
+networks:
+  nullorigin:
+    driver: bridge

@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+build/
+dist/
+.eggs/
+venv/
+.venv/
+env/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.ruff_cache/
+
+# Generated evaluation fixtures — rebuild with `nullorigin build-datasets`
+datasets/
+benchmarks/sample_data/*.png
+benchmarks/sample_data/*.jpg
+benchmarks/sample_data/*.wav
+*.report.json
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

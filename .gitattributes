@@ -1,0 +1,16 @@
+# Normalize line endings on checkin.
+* text=auto eol=lf
+
+# Binary fixtures and assets.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.wav binary
+*.gguf binary
+
+# Keep generated dataset JSON out of diffs; it is rebuilt deterministically.
+datasets/**/*.json linguist-generated=true
+
+# Language stats: don't count docs/config as source.
+*.md linguist-documentation

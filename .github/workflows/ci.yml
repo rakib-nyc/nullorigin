@@ -1,0 +1,80 @@
+# NullOrigin continuous integration
+# Author: Muhammad Rakibul Islam <imrakibul@gmail.com>
+# License: Apache-2.0
+
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Lint
+        run: ruff check nullorigin tests
+
+      - name: Run test suite
+        run: pytest -q --tb=short
+
+      - name: Verify CLI entrypoint
+        run: |
+          nullorigin --version
+          nullorigin --help
+
+      - name: Build evaluation fixtures
+        run: nullorigin build-datasets
+
+      # The text section intentionally fails without a local rewrite backend:
+      # unicode artifacts are removed but the statistical watermark survives.
+      # CI asserts the sections that must pass unconditionally.
+      - name: Benchmark — media and audio
+        run: nullorigin benchmark --section media --section audio
+
+      - name: Benchmark — text (report only, no backend available in CI)
+        run: nullorigin benchmark --section text || true
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t nullorigin:ci .
+
+      - name: Smoke test the container
+        run: |
+          docker run -d --name nullorigin-ci -p 8080:8080 \
+            -e NULLORIGIN_PARAPHRASER_BACKEND=none nullorigin:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health; then
+              echo "health check passed"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "container did not become healthy"
+          docker logs nullorigin-ci
+          exit 1
