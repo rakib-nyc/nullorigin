@@ -6,7 +6,7 @@
 [![CI](https://github.com/rakib-nyc/nullorigin/actions/workflows/ci.yml/badge.svg)](https://github.com/rakib-nyc/nullorigin/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-345%20passing-brightgreen.svg)](#-testing)
+[![Tests](https://img.shields.io/badge/tests-384%20passing-brightgreen.svg)](#-testing)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
 ---
@@ -60,6 +60,7 @@ otherwise.
 - [Deploying beyond localhost](#-deploying-beyond-localhost)
 - [CLI](#️-cli)
 - [Benchmarking](#-benchmarking)
+- [Semantic fidelity](#semantic-fidelity-a-z-score-drop-is-not-evidence-of-preserved-meaning)
 - [Configuration](#️-configuration)
 - [Troubleshooting](#-troubleshooting)
 - [Architecture](#️-architecture)
@@ -173,13 +174,14 @@ pip install -e .
 
 ```bash
 pip install -e ".[dev]"       # pytest, pytest-asyncio, ruff  — needed to run the tests
+pip install -e ".[nli]"       # torch + sentence-transformers, for the fidelity gate
 pip install -e ".[metrics]"   # torch, transformers, sentence-transformers
 pip install -e ".[llama]"     # llama-cpp-python for in-process GGUF inference
 pip install -e ".[dev,metrics]"
 ```
 
-> Without `[metrics]`, semantic similarity and perplexity fall back to labelled
-> approximations. See [Metric honesty](#metric-honesty).
+> Without `[nli]`, the fidelity gate runs on invariants alone — still a real check, but
+> blind to role swaps. See [Semantic fidelity](#semantic-fidelity-a-z-score-drop-is-not-evidence-of-preserved-meaning).
 
 ### Verify the install
 
@@ -572,28 +574,69 @@ clean_control.png         0.9951     46.90         yes
 Both image thresholds pass (SSIM ≥ 0.95, PSNR ≥ 36 dB). Numbers will vary with the
 model, hardware, and passage.
 
-### Metric honesty
+### Semantic fidelity: a z-score drop is not evidence of preserved meaning
 
-Metrics requiring heavy optional dependencies report which implementation ran:
+A rewrite that changes a fact scores exactly like a faithful one on the watermark
+metric. The obvious check for this does not work, and neither does the less obvious
+one. Measured on six drift cases plus a faithful control:
 
-* **Semantic similarity** — `sentence_transformers_cosine` when installed, otherwise
-  `lexical_f1`, flagged approximate. A lexical overlap score is never reported as
-  BERTScore.
-* **Perplexity** — true GPT-2 PPL when `torch` + `transformers` are available, otherwise
+| case | `lexical_f1` | embedding cosine | bidirectional NLI |
+| --- | --- | --- | --- |
+| negation dropped | 0.70 | 0.77 ✓ | 0.000 ✓ |
+| number 5 → 50 | 0.82 | 0.81 ✓ | 0.000 ✓ |
+| **entity/role swap** | 0.81 | **0.985 ✗** | 0.000 ✓ |
+| quantifier all → some | 0.88 | 0.91 ✓ | 0.000 ✓ |
+| **hedge removed** | 0.27 | **0.953 ✗** | 0.011 ✓ |
+| **"must not" → "must"** | 0.83 | **0.947 ✗** | 0.000 ✓ |
+| **faithful rewrite** | **0.33** | 0.931 ✓ | 0.998 ✓ |
+
+**Lexical overlap is inverted.** Every meaning-destroying edit scored *higher* than the
+faithful rewrite, because a good paraphrase shares few n-grams with its source while a
+corrupted one shares nearly all of them.
+
+**Embedding cosine does not fix it.** Three of six corrupted cases pass a 0.92 threshold.
+`"Alice paid Bob"` and `"Bob paid Alice"` are the same bag of words and score 0.985;
+`"must not disable"` → `"must disable"` scores 0.947. Sentence embeddings encode topical
+relatedness, not truth.
+
+So fidelity is checked in two layers, and **neither is cosine**:
+
+1. **Invariants** — numbers, negation count, modal strength, quantifier strength, URLs,
+   emails, identifiers, named entities. Deterministic, dependency-free, and explainable
+   (`negation count changed: 1 → 0`). Modals and quantifiers are compared by *meaning
+   class*, so `may → might` passes and `may → must` fails. Blind to role swaps where
+   every entity survives.
+2. **Bidirectional entailment** — meaning is preserved iff each text entails the other.
+   Catches what counting cannot, including role swaps, and the asymmetry is diagnostic
+   (hedge removal scored a⇒b 0.991, b⇒a 0.011). Requires `nullorigin[nli]`; without it
+   the limitation is reported, not hidden.
+
+### It is a gate, not a report
+
+Measuring drift after the fact does not help if the damaged text has already been
+returned. A failed check **retries at a lower temperature** — drift is temperature-driven
+— and after the retry budget returns the **original**, with `ok=False` and the reason.
+
+```yaml
+text:
+  fidelity:
+    enabled: true
+    max_retries: 2
+    temperature_step: 0.25
+    use_nli: true
+    nli_threshold: 0.5
+```
+
+This also means the attack and the risk share one dial: turning up temperature lowers the
+z-score *and* raises the drift rate. The benchmark reports them together rather than as
+independent checks.
+
+### Other metrics
+
+* **Perplexity** — true GPT-2 PPL with `torch` + `transformers`, otherwise
   `unigram_entropy_proxy`, flagged approximate and **not** comparable to published PPL.
-
-**The semantic threshold is reported as `INCONCLUSIVE`, not `FAIL`, when only the proxy
-is available.** A lexical-overlap score drops *by construction* on a good paraphrase —
-a full rewrite shares few n-grams with its source — so the run above averages 0.33
-despite the rewrites preserving meaning cleanly. Asserting a 0.92 threshold against that
-proxy would manufacture a failure, which is as dishonest as manufacturing a pass.
-
-This is the one directive threshold that remains genuinely unverified here. Install
-`nullorigin[metrics]` to measure it for real.
-
-Install reference-grade metrics with `pip install -e ".[metrics]"`.
-
----
+* **Cosine similarity** is still reported as `mean_cosine_or_lexical`, for reference only.
+  It is no longer a pass/fail gate, for the reasons in the table above.
 
 ## ⚙️ Configuration
 
@@ -755,7 +798,7 @@ nullorigin/
 pytest -q
 ```
 
-345 tests. The suite covers the SSE frame parser against adversarial chunk boundaries, proxy
+384 tests. The suite covers the SSE frame parser against adversarial chunk boundaries, proxy
 streaming lifecycle, every PIL image mode, SSIM against both a closed-form value and a
 brute-force reference implementation, and dataset watermark detectability.
 
@@ -777,7 +820,7 @@ If this work supports a publication, please cite it as:
   title   = {{NullOrigin}: Universal AI Provenance and Watermark
              Sanitization Middleware},
   year    = {2026},
-  version = {1.1.0},
+  version = {1.2.0},
   url     = {https://github.com/rakib-nyc/nullorigin},
   note    = {Research artifact for watermarking robustness evaluation}
 }
@@ -797,7 +840,8 @@ these known boundaries:
 * Effectiveness against **SynthID, Tree-Ring, and AudioSeal is unverifiable** here — no
   public detector exists to measure it. The perturbations are implemented; the claim is
   not made.
-* The **semantic-similarity threshold is unverified** without the `[metrics]` extra.
+* **Semantic drift** is gated by invariants plus optional NLI. Without `[nli]`, role
+  swaps that preserve every entity are undetectable, and the report says so.
 * Latency with a local reasoning model (~150 s per passage) makes the text path
   unsuitable for interactive use. A smaller instruct model is much faster.
 * No TLS and no request authentication — by design; run it behind a reverse proxy.

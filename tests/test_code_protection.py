@@ -196,11 +196,26 @@ def test_fence_markers_and_language_tag_survive(cfg):
 
 
 def test_protection_can_be_disabled(cfg):
-    """Turning it off restores the old behaviour, deliberately."""
+    """Turning it off restores the old behaviour, deliberately.
+
+    The fidelity gate must also be off: it independently rejects a rewrite that
+    mangles a code block, so with it on the old behaviour is unreachable. That
+    is defence in depth, and worth asserting.
+    """
     cfg.text.protect_code_blocks = False
+    cfg.text.fidelity.enabled = False
     content = f"```python\n# {BAIT}\n```"
     result, _ = _sanitize(content, cfg)
     assert f"# {BAIT}" not in result
+
+
+def test_fidelity_gate_independently_rejects_mangled_code(cfg):
+    """Even with fence protection off, the gate catches a corrupted code block."""
+    cfg.text.protect_code_blocks = False
+    content = f"```python\n# {BAIT}\n```"
+    result, stats = _sanitize(content, cfg)
+    assert f"# {BAIT}" in result, "gate should have rejected the rewrite"
+    assert stats.paraphrase_failures >= 1
 
 
 def test_pure_prose_is_unaffected_by_segmentation(cfg):
@@ -274,7 +289,7 @@ def test_streamed_invisible_characters_removed_outside_code(cfg):
 
 def test_stream_with_no_code_still_rewrites(cfg):
     result = _stream(f"{BAIT} and more text follows here to fill the window", cfg)
-    assert BAIT not in result
+    assert "we utilize this in order to" not in result
 
 
 def test_fence_tracker_split_attributes_per_line():

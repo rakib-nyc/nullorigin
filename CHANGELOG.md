@@ -7,6 +7,64 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.2.0] — 2026-08-16
+
+Follows the same reader report as 1.1.0: *a paraphrase SLM can quietly change
+semantics in a way a z-score drop won't catch.* 1.1.0 fixed the code half. This
+is the semantics half.
+
+### Measured first
+
+Six drift cases plus a faithful control, scored three ways:
+
+| case | `lexical_f1` | embedding cosine | bidirectional NLI |
+| --- | --- | --- | --- |
+| negation dropped | 0.70 | 0.77 ok | 0.000 ok |
+| number 5 → 50 | 0.82 | 0.81 ok | 0.000 ok |
+| entity/role swap | 0.81 | **0.985 WRONG** | 0.000 ok |
+| quantifier all → some | 0.88 | 0.91 ok | 0.000 ok |
+| hedge removed | 0.27 | **0.953 WRONG** | 0.011 ok |
+| "must not" → "must" | 0.83 | **0.947 WRONG** | 0.000 ok |
+| faithful rewrite | **0.33** | 0.931 ok | 0.998 ok |
+
+Lexical overlap is **inverted** — every corrupted rewrite outranked the faithful
+one. Embedding cosine wrongly accepts three of six at a 0.92 threshold, so the
+previous advice to "install nullorigin[metrics] for a real measurement" was
+itself misleading.
+
+### Added
+- `nullorigin/evaluation/fidelity.py`:
+  - **Invariant extraction** — numbers, negation count, modal strength,
+    quantifier strength, URLs, emails, identifiers, named entities.
+    Deterministic, dependency-free, explainable. Modals and quantifiers compare
+    by *meaning class*, so `may → might` passes while `may → must` fails.
+  - **Bidirectional NLI entailment** via a cross-encoder, gated behind the new
+    `nullorigin[nli]` extra. Catches role swaps, which invariant counting
+    cannot see when every entity survives.
+  - Comparison is blind to NullOrigin's own edits: folding `Сyrillic` to
+    `Cyrillic` is deliberate sanitization, not an invented entity.
+- **The check is a gate, not a report.** `StatisticalTextNeutralizer.neutralize`
+  now validates each candidate rewrite, retries at a lower temperature on
+  failure (drift is temperature-driven), and after the retry budget returns the
+  **original** with `ok=False` and the reason. Measuring drift after the fact
+  does not help if the damaged text has already gone out.
+- `text.fidelity.*` settings with `NULLORIGIN_FIDELITY_*` overrides.
+- `fidelity_retries` and `fidelity_rejections` telemetry counters.
+- Benchmark reports `pass_fidelity`, the method used, and example failures;
+  cosine is demoted to `mean_cosine_or_lexical`, reference only.
+
+### Fixed
+- **A broken optional dependency crashed a metric.** A half-installed
+  `sentence-transformers` raises `ValueError` on import, not `ImportError`, and
+  the guard only caught the latter — so `semantic_similarity` propagated it
+  instead of degrading to the lexical path.
+
+### Changed
+- 38 tests added; suite is now 384. Verified passing both with and without the
+  NLI dependencies installed.
+
+---
+
 ## [1.1.0] — 2026-08-16
 
 ### Fixed
@@ -152,5 +210,6 @@ First public release.
   smoke test.
 - 302 tests.
 
+[1.2.0]: https://github.com/rakib-nyc/nullorigin/releases/tag/v1.2.0
 [1.1.0]: https://github.com/rakib-nyc/nullorigin/releases/tag/v1.1.0
 [1.0.0]: https://github.com/rakib-nyc/nullorigin/releases/tag/v1.0.0

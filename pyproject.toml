@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nullorigin"
-version = "1.1.0"
+version = "1.2.0"
 description = "Universal AI Provenance & Watermark Sanitization Middleware"
 authors = [{ name = "Muhammad Rakibul Islam", email = "imrakibul@gmail.com" }]
 maintainers = [{ name = "Muhammad Rakibul Islam", email = "imrakibul@gmail.com" }]
@@ -54,6 +54,13 @@ dependencies = [
 metrics = [
     "torch>=2.2.0",
     "transformers>=4.38.0",
+    "sentence-transformers>=2.5.0",
+]
+# Bidirectional NLI for the semantic fidelity gate. This is the layer that
+# catches role swaps ("Alice paid Bob" -> "Bob paid Alice"), which neither
+# invariant counting nor embedding cosine detects.
+nli = [
+    "torch>=2.0.0",
     "sentence-transformers>=2.5.0",
 ]
 # In-process GGUF inference as an alternative to an Ollama daemon.

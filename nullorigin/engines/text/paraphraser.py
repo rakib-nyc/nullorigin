@@ -14,13 +14,13 @@ License: Apache-2.0
 import asyncio
 import random
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import httpx
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard
-    from nullorigin.config import Settings
+    from nullorigin.config import FidelitySettings, Settings
 
 SYSTEM_PROMPT = (
     "You are an expert semantic restructuring engine. "
@@ -60,16 +60,21 @@ def clean_model_output(raw: str) -> str:
 class NeutralizationResult:
     """Outcome of a rewrite attempt.
 
-    `ok` is False when the backend was unreachable or returned something
-    unusable. Callers fall back to the original text but the failure is counted
-    rather than swallowed, so a misconfigured Ollama does not silently look like
-    a successful sanitization.
+    `ok` is False when the backend was unreachable, returned something
+    unusable, or produced a rewrite that failed the fidelity gate. Callers fall
+    back to the original text but the failure is counted rather than swallowed,
+    so a misconfigured Ollama does not silently look like a successful
+    sanitization.
     """
 
     text: str
     ok: bool
     backend: str
     error: str | None = None
+    # Populated when the fidelity gate ran.
+    attempts: int = 1
+    fidelity_issues: list[str] = field(default_factory=list)
+    fidelity_method: str | None = None
 
 
 class ParaphraseBackend:
@@ -308,11 +313,13 @@ class StatisticalTextNeutralizer:
         temperature: float = 0.75,
         top_p: float = 0.9,
         max_chars: int = 12000,
+        fidelity: "FidelitySettings | None" = None,
     ):
         self.backend = backend
         self.temperature = temperature
         self.top_p = top_p
         self.max_chars = max_chars
+        self.fidelity = fidelity
 
     @property
     def enabled(self) -> bool:
@@ -332,6 +339,8 @@ class StatisticalTextNeutralizer:
                 f"Choose one of: {sorted(_BACKENDS)} or 'none'."
             )
 
+        fidelity = settings.text.fidelity if settings.text.fidelity.enabled else None
+
         if name == "ollama":
             backend = OllamaBackend(cfg.endpoint, cfg.model, cfg.timeout_seconds)
         elif name == "openai_compatible":
@@ -343,13 +352,21 @@ class StatisticalTextNeutralizer:
         else:
             backend = LexicalBackend()
 
-        return cls(backend, cfg.temperature, cfg.top_p)
+        return cls(backend, cfg.temperature, cfg.top_p, fidelity=fidelity)
 
     async def available(self) -> bool:
         return self.backend is not None and await self.backend.available()
 
     async def neutralize(self, text: str) -> NeutralizationResult:
-        """Rewrite `text`, returning the original with ok=False on failure."""
+        """Rewrite `text`, returning the original with ok=False on failure.
+
+        When a fidelity gate is configured, each candidate rewrite is checked
+        for preserved meaning before it is accepted. A failure retries at a
+        lower temperature — drift is temperature-driven — and after the retry
+        budget the original is returned rather than a damaged rewrite.
+        Measuring drift after the fact does not help if the damaged text has
+        already gone out.
+        """
         if self.backend is None:
             return NeutralizationResult(text, False, "none", "no backend configured")
         if not text or not text.strip():
@@ -358,7 +375,49 @@ class StatisticalTextNeutralizer:
             return NeutralizationResult(
                 text, False, self.backend.name, f"input exceeds max_chars ({self.max_chars})"
             )
-        return await self.backend.rewrite(text, self.temperature, self.top_p)
+
+        if self.fidelity is None:
+            return await self.backend.rewrite(text, self.temperature, self.top_p)
+
+        from nullorigin.evaluation.fidelity import semantic_fidelity
+
+        temperature = self.temperature
+        last_issues: list[str] = []
+        method = None
+
+        for attempt in range(1, self.fidelity.max_retries + 2):
+            result = await self.backend.rewrite(text, temperature, self.top_p)
+            if not result.ok:
+                result.attempts = attempt
+                return result
+
+            check = semantic_fidelity(
+                text,
+                result.text,
+                use_nli=self.fidelity.use_nli,
+                nli_threshold=self.fidelity.nli_threshold,
+                model_name=self.fidelity.nli_model,
+            )
+            method = check.method
+            if check.passed:
+                result.attempts = attempt
+                result.fidelity_method = check.method
+                return result
+
+            last_issues = check.issues
+            temperature = max(0.0, temperature - self.fidelity.temperature_step)
+
+        # Budget exhausted: return the original, and say why.
+        return NeutralizationResult(
+            text,
+            False,
+            self.backend.name,
+            f"rewrite rejected by fidelity gate after {self.fidelity.max_retries + 1} "
+            f"attempts: {'; '.join(last_issues)}",
+            attempts=self.fidelity.max_retries + 1,
+            fidelity_issues=last_issues,
+            fidelity_method=method,
+        )
 
 
 class LocalNeuralParaphraser:

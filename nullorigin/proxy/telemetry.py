@@ -22,6 +22,8 @@ class SanitizationStats:
     paraphrased_blocks: int = 0
     paraphrase_failures: int = 0
     code_segments_protected: int = 0
+    fidelity_retries: int = 0
+    fidelity_rejections: int = 0
 
     def merge(self, other: "SanitizationStats") -> None:
         self.text_blocks += other.text_blocks
@@ -30,6 +32,8 @@ class SanitizationStats:
         self.paraphrased_blocks += other.paraphrased_blocks
         self.paraphrase_failures += other.paraphrase_failures
         self.code_segments_protected += other.code_segments_protected
+        self.fidelity_retries += other.fidelity_retries
+        self.fidelity_rejections += other.fidelity_rejections
 
 
 @dataclass
@@ -111,6 +115,8 @@ class Telemetry:
                     "blocks_paraphrased": self._text.paraphrased_blocks,
                     "paraphrase_failures": self._text.paraphrase_failures,
                     "code_segments_protected": self._text.code_segments_protected,
+                    "fidelity_retries": self._text.fidelity_retries,
+                    "fidelity_rejections": self._text.fidelity_rejections,
                 },
                 "media": {"payloads_sanitized": self._media_payloads},
                 "streaming": {"sse_events_processed": self._sse_events},

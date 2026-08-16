@@ -61,6 +61,23 @@ text:
     top_p: 0.9
     timeout_seconds: 120.0
 
+  # Gate on whether a rewrite preserved meaning. A z-score drop is not evidence
+  # of preserved meaning: a fluent rewrite that changes a fact scores exactly
+  # like a faithful one. Failed checks retry at lower temperature and finally
+  # fall back to the original, because measuring drift after the fact does not
+  # help if the damaged text has already been returned.
+  fidelity:
+    enabled: true
+    # Retries at progressively lower temperature; drift is temperature-driven.
+    max_retries: 2
+    temperature_step: 0.25
+    # Bidirectional entailment catches role swaps that invariant counting
+    # cannot. Requires nullorigin[nli]; without it, invariants still gate and
+    # the limitation is reported rather than hidden.
+    use_nli: true
+    nli_threshold: 0.5
+    nli_model: "cross-encoder/nli-deberta-v3-small"
+
   kgw:
     gamma: 0.5
     hash_key: 15485863

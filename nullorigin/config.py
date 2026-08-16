@@ -75,6 +75,25 @@ class ParaphraserSettings(BaseModel):
         return v
 
 
+class FidelitySettings(BaseModel):
+    """Gate on whether a rewrite preserved meaning.
+
+    Measuring drift after the fact does not help if the damaged text has
+    already been returned, so a failed check retries at a lower temperature and
+    ultimately falls back to the original.
+    """
+
+    enabled: bool = True
+    # Retries at progressively lower temperature; drift is temperature-driven.
+    max_retries: int = 2
+    temperature_step: float = 0.25
+    # Minimum of the two entailment directions required to accept a rewrite.
+    nli_threshold: float = 0.5
+    # Bidirectional NLI catches role swaps that invariant counting cannot.
+    use_nli: bool = True
+    nli_model: str = "cross-encoder/nli-deberta-v3-small"
+
+
 class KGWDetectorSettings(BaseModel):
     gamma: float = 0.5
     hash_key: int = 15485863
@@ -95,6 +114,7 @@ class TextSettings(BaseModel):
     # commands that must survive verbatim.
     protect_inline_code: bool = True
     paraphraser: ParaphraserSettings = Field(default_factory=ParaphraserSettings)
+    fidelity: FidelitySettings = Field(default_factory=FidelitySettings)
     kgw: KGWDetectorSettings = Field(default_factory=KGWDetectorSettings)
 
 
@@ -150,6 +170,10 @@ _ENV_OVERRIDES = {
     "NULLORIGIN_FOLD_HOMOGLYPHS": "text.fold_homoglyphs",
     "NULLORIGIN_PROTECT_CODE_BLOCKS": "text.protect_code_blocks",
     "NULLORIGIN_PROTECT_INLINE_CODE": "text.protect_inline_code",
+    "NULLORIGIN_FIDELITY_ENABLED": "text.fidelity.enabled",
+    "NULLORIGIN_FIDELITY_USE_NLI": "text.fidelity.use_nli",
+    "NULLORIGIN_FIDELITY_MAX_RETRIES": "text.fidelity.max_retries",
+    "NULLORIGIN_FIDELITY_NLI_THRESHOLD": "text.fidelity.nli_threshold",
     "NULLORIGIN_PURGE_METADATA": "media.purge_metadata",
     "NULLORIGIN_DISRUPT_STEGO": "media.disrupt_stego",
     "NULLORIGIN_DISRUPT_AUDIO": "audio.disrupt_watermarks",

@@ -80,7 +80,10 @@ def semantic_similarity(reference: str, candidate: str) -> MetricResult:
             embeddings = model.encode([reference, candidate], convert_to_tensor=True)
             score = float(util.cos_sim(embeddings[0], embeddings[1]).item())
             return MetricResult(score, "sentence_transformers_cosine", exact=True)
-    except ImportError:
+    except Exception:
+        # A half-installed or ABI-mismatched sentence-transformers raises
+        # ValueError, not ImportError. An optional dependency must never take
+        # the metric down with it; fall through to the lexical path.
         pass
 
     ref_tokens = [t.lower() for t in tokenize(reference)]

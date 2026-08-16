@@ -37,6 +37,7 @@ from nullorigin.evaluation.datasets import (
     load_image_samples,
     load_text_samples,
 )
+from nullorigin.evaluation.fidelity import semantic_fidelity
 from nullorigin.evaluation.metrics import (
     align_for_comparison,
     calculate_psnr,
@@ -71,6 +72,10 @@ class TextCaseResult:
     semantic_similarity: float
     semantic_method: str
     semantic_exact: bool
+    fidelity_passed: bool
+    fidelity_method: str
+    fidelity_issues: list[str]
+    entailment: float | None
     ppl_before: float
     ppl_after: float
     ppl_method: str
@@ -161,6 +166,13 @@ async def _run_text_benchmark(
             sanitized = outcome.text
 
         after = detector.detect(sanitized)
+        fidelity = semantic_fidelity(
+            watermarked,
+            sanitized,
+            use_nli=settings.text.fidelity.use_nli,
+            nli_threshold=settings.text.fidelity.nli_threshold,
+            model_name=settings.text.fidelity.nli_model,
+        )
         sim = semantic_similarity(watermarked, sanitized)
         ppl_before = perplexity(watermarked)
         ppl_after = perplexity(sanitized)
@@ -178,6 +190,12 @@ async def _run_text_benchmark(
                 semantic_similarity=round(sim.value, 4),
                 semantic_method=sim.method + ("" if sim.exact else " (approx)"),
                 semantic_exact=sim.exact,
+                fidelity_passed=fidelity.passed,
+                fidelity_method=fidelity.method,
+                fidelity_issues=list(fidelity.issues),
+                entailment=(
+                    round(fidelity.entailment, 4) if fidelity.entailment is not None else None
+                ),
                 ppl_before=round(ppl_before.value, 4),
                 ppl_after=round(ppl_after.value, 4),
                 ppl_method=ppl_before.method + ("" if ppl_before.exact else " (approx)"),
@@ -282,12 +300,8 @@ def _summarize(report: BenchmarkReport) -> dict[str, Any]:
         detected_after = sum(1 for r in report.text if r.detected_after)
         invisible_left = sum(r.invisible_after for r in report.text)
         backends = {r.backend for r in report.text}
-        # A lexical-overlap proxy scores LOW on a good paraphrase by
-        # construction: a full rewrite shares few n-grams with its source. So
-        # the 0.92 threshold is only meaningful against a real embedding model.
-        # With the proxy the check is reported as inconclusive, never as a
-        # failure, because a spurious FAIL is as dishonest as a spurious PASS.
-        semantic_exact = all(r.semantic_exact for r in report.text)
+        fidelity_failures = [r for r in report.text if not r.fidelity_passed]
+        nli_used = all(r.fidelity_method == "invariants+nli" for r in report.text)
         verdicts["text"] = {
             "samples": len(report.text),
             "mean_z_before": round(statistics.fmean(r.z_before for r in report.text), 4),
@@ -298,22 +312,31 @@ def _summarize(report: BenchmarkReport) -> dict[str, Any]:
             "max_abs_z_after": round(max(abs(z) for z in z_after), 4),
             "still_detected": detected_after,
             "invisible_chars_remaining": invisible_left,
-            "mean_semantic_similarity": round(statistics.fmean(sims), 4),
+
             "backend": sorted(backends),
             "pass_z_threshold": max(abs(z) for z in z_after) <= THRESHOLDS["text_z_after_max"],
             "pass_no_detection": detected_after == 0,
             "pass_unicode_purge": invisible_left == 0,
         }
-        if semantic_exact:
-            verdicts["text"]["pass_semantic"] = (
-                statistics.fmean(sims) >= THRESHOLDS["semantic_similarity_min"]
+        # Meaning preservation is judged by the fidelity gate, not by cosine.
+        # Measured on six drift cases, embedding cosine wrongly accepted three
+        # of them ("Alice paid Bob" vs "Bob paid Alice" scores 0.985), so a
+        # similarity threshold is not a meaning check.
+        verdicts["text"]["fidelity_method"] = sorted({r.fidelity_method for r in report.text})
+        verdicts["text"]["fidelity_failures"] = len(fidelity_failures)
+        verdicts["text"]["pass_fidelity"] = not fidelity_failures
+        if fidelity_failures:
+            verdicts["text"]["fidelity_examples"] = [
+                f"{r.sample_id}: {'; '.join(r.fidelity_issues[:2])}"
+                for r in fidelity_failures[:3]
+            ]
+        if not nli_used:
+            verdicts["text"]["fidelity_note"] = (
+                "invariants only — role swaps that preserve every entity are not "
+                "detectable without NLI; install nullorigin[nli]"
             )
-        else:
-            verdicts["text"]["semantic_check"] = (
-                "INCONCLUSIVE — lexical proxy cannot verify the "
-                f"{THRESHOLDS['semantic_similarity_min']} threshold; "
-                "install nullorigin[metrics] for a real measurement"
-            )
+        # Cosine is reported for reference only, never as a pass/fail gate.
+        verdicts["text"]["mean_cosine_or_lexical"] = round(statistics.fmean(sims), 4)
 
     if report.media:
         ssims = [r.ssim for r in report.media if r.ssim == r.ssim]
